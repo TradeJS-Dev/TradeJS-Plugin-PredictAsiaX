@@ -1,8 +1,9 @@
 # PredictAsiaX для TradeJS
 
 Плагин сохраняет котировки одного проверенного исхода и позволяет повторить
-наблюдения без сети. Версия 0.1.0 поддерживает только режим `observe`.
-Она не размещает заявки, не подписывает запросы и не передаёт данные в AI Gate.
+наблюдения без сети. Поставщик данных работает только в режиме `observe`.
+Он не размещает заявки, не подписывает запросы и не передаёт данные в AI Gate.
+Для покупок с подтверждением пользователя доступен отдельный [виджет](#торговый-виджет).
 При показе цен укажите источник [PredictAsiaX](https://predictasiax.com/).
 Перед сбором проверьте [условия API](https://docs.predictasiax.com/api-terms),
 включая региональные ограничения и правила хранения.
@@ -16,7 +17,7 @@
 В каталоге проекта установите плагин.
 
 ```sh
-yarn add @tradejs/plugin-predictasiax@0.1.0
+yarn add @tradejs/plugin-predictasiax@0.1.1
 ```
 
 Зарегистрируйте пакет в `tradejs.config.ts`. Выберите постоянное имя архива,
@@ -128,6 +129,63 @@ TradeJS. Задержка отсчитывается от времени точ�
 снимок и параметры входов. Чтобы отключить наблюдение, остановите опрос
 и удалите входы из настроек стратегии.
 
+## Торговый виджет
+
+Модуль `@tradejs/plugin-predictasiax/widget` подключают отдельно в веб-приложении.
+Регистрация поставщика данных не загружает виджет. В [панели PredictAsiaX](https://docs.predictasiax.com/builders)
+пользователь подключает свой счёт, задаёт лимиты, выбирает «Да» или «Нет»
+и подтверждает каждую лимитную покупку. Наблюдаемый исход не определяет
+сторону заявки. Ключи пользователя остаются у PredictAsiaX.
+
+Понадобятся публичные идентификаторы `client_id` и `builder_id` одобренного
+приложения с доступом к торговле и правом `orders:create`. Храните их вместе
+с проверенной связью рынка и будущего события в настройках сервера.
+Версия `@tradejs/infra` должна совпадать с версией TradeJS.
+
+```ts
+import { createCollectorTransport } from '@tradejs/infra/dataProviders';
+import {
+  collectTradeWidget,
+  tradeWidgetResources,
+} from '@tradejs/plugin-predictasiax/widget';
+
+const { io } = createCollectorTransport(
+  tradeWidgetResources,
+  3,
+  AbortSignal.timeout(15000),
+);
+const info = await collectTradeWidget(io, { link, clientId, builderId });
+```
+
+Передайте `info` с сервера без кеширования. Когда пользователь решит открыть
+панель, запросите свежие данные у своего сервера и покажите виджет в отдельном
+контейнере. Разрешите загрузку фреймов с `https://widget.predictasiax.com`.
+
+```ts
+import { mountTradeWidget } from '@tradejs/plugin-predictasiax/widget';
+
+const close = mountTradeWidget(container, info);
+closeButton.addEventListener('click', close, { once: true });
+```
+
+Откройте виджет в течение минуты после проверки. Он закроется через 15 минут
+или раньше, если наступит событие, закроется рынок или изменится комиссия.
+При переходе на другую страницу или перед проверкой другого рынка вызовите
+`close()`. Закрытие панели не отменяет заявки и не отзывает разрешения.
+
+### Комиссия разработчика
+
+По умолчанию панель открывается только при нулевой комиссии разработчика.
+Например, параметр `maxBuilderFee: { makerBps: 0, takerBps: 10 }` разрешает
+ставки до 0% и 0,10% соответственно. Это ограничения приложения. PredictAsiaX
+отдельно запрашивает согласие владельца счёта и проверяет его лимиты.
+Возможны комиссии площадки и конкретного рынка.
+
+Функция `builderFeeSettings({ makerBps, takerBps })` проверяет ставки в целых
+базисных пунктах и возвращает тело запроса для `PUT /v1/builders/me/fee`.
+Администратор приложения выполняет запрос отдельно. Плагин не меняет ставки
+и не выдаёт разрешения. См. [правила PredictAsiaX](https://docs.predictasiax.com/fee-architecture).
+
 ## Проверка архива
 
 Соберите пакет в каталоге плагина.
@@ -135,7 +193,7 @@ TradeJS. Задержка отсчитывается от времени точ�
 ```sh
 yarn install --immutable
 yarn checks
-yarn pack -o tradejs-plugin-predictasiax-0.1.0.tgz
+yarn pack -o tradejs-plugin-predictasiax-0.1.1.tgz
 ```
 
 Выполните тест в проекте с локальными настройками PostgreSQL в `.env`.
@@ -145,6 +203,6 @@ yarn pack -o tradejs-plugin-predictasiax-0.1.0.tgz
 
 ```sh
 export TRADEJS_FRAMEWORK_REPOSITORY_ROOT=/path/to/TradeJS
-export PREDICTASIAX_TARBALL=/path/to/tradejs-plugin-predictasiax-0.1.0.tgz
+export PREDICTASIAX_TARBALL=/path/to/tradejs-plugin-predictasiax-0.1.1.tgz
 node --env-file=.env --test ../tradejs-plugin-predictasiax/test/archive.integration.mjs
 ```

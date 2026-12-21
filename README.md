@@ -3,8 +3,9 @@
 [По-русски](./README.ru.md)
 
 Observe one reviewed binary outcome, archive its quotes and replay them offline.
-Version 0.1.0 only supports `observe`. It never places orders, signs requests,
-or supplies AI Gate inputs. Credit [PredictAsiaX](https://predictasiax.com/)
+The data provider only supports `observe`. It never places orders, signs requests,
+or supplies AI Gate inputs. An optional [trading widget](#optional-trading-widget)
+lets users confirm their own purchases on PredictAsiaX. Credit [PredictAsiaX](https://predictasiax.com/)
 wherever you display its prices. Check the [API terms](https://docs.predictasiax.com/api-terms)
 for regional access, attribution and storage before collecting.
 
@@ -15,7 +16,7 @@ Use Node.js 24, Yarn 4, PostgreSQL and TradeJS `3.1.31-beta.358` or later with
 The types dependency alone does not provide this runtime capability.
 
 ```sh
-yarn add @tradejs/plugin-predictasiax@0.1.0
+yarn add @tradejs/plugin-predictasiax@0.1.1
 ```
 
 Register the package in `tradejs.config.ts`. Choose a stable archive scope
@@ -124,6 +125,63 @@ snapshot intact. Sparse price samples have no fixed schedule, so an absent
 sample does not delete a previously archived price. Pin the snapshot and inputs for replay.
 Stop polling and remove the inputs to disable observation.
 
+## Optional trading widget
+
+The separate `@tradejs/plugin-predictasiax/widget` export is for web apps.
+Registering the provider never loads the widget. The [PredictAsiaX order panel](https://docs.predictasiax.com/builders)
+supports limit buys on binary markets. The user connects their own account,
+sets limits, chooses Yes or No and confirms each purchase. The observed side
+does not select an order. TradeJS receives no trading credentials.
+
+Use your approved app's public `client_id` and `builder_id`. The app needs
+trading enabled and `orders:create`. On the server, keep both IDs and the
+reviewed prospective link in trusted configuration. Use the same version
+of `@tradejs/infra` as your TradeJS installation.
+
+```ts
+import { createCollectorTransport } from '@tradejs/infra/dataProviders';
+import {
+  collectTradeWidget,
+  tradeWidgetResources,
+} from '@tradejs/plugin-predictasiax/widget';
+
+const { io } = createCollectorTransport(
+  tradeWidgetResources,
+  3,
+  AbortSignal.timeout(15000),
+);
+const info = await collectTradeWidget(io, { link, clientId, builderId });
+```
+
+Return `info` to your own UI without caching. On an explicit user action,
+request fresh data from that server endpoint and mount the panel in a dedicated
+container. Allow `https://widget.predictasiax.com` in your frame policy.
+
+```ts
+import { mountTradeWidget } from '@tradejs/plugin-predictasiax/widget';
+
+const close = mountTradeWidget(container, info);
+closeButton.addEventListener('click', close, { once: true });
+```
+
+Open the panel within one minute of the check. It closes after 15 minutes
+at most, or earlier at the event, market close or a scheduled fee change.
+Call `close()` on navigation or before checking a different market. Removing
+the panel leaves existing orders and account permissions intact.
+
+### Builder fees
+
+The host accepts only zero builder fees by default. To allow a nonzero rate,
+pass `maxBuilderFee: { makerBps: 0, takerBps: 10 }` for a maximum of 0% and
+0.10% respectively. These are application limits. PredictAsiaX separately
+requires the account holder's approval and enforces their maximum on orders.
+Platform and market fees may also apply.
+
+`builderFeeSettings({ makerBps, takerBps })` validates integer basis points
+and returns the request body for `PUT /v1/builders/me/fee`. Only the builder
+administrator can submit it separately. The package never changes a fee or
+grants consent. See [PredictAsiaX fee rules](https://docs.predictasiax.com/fee-architecture).
+
 ## Verify the archive
 
 Build a local test tarball in the plugin repository.
@@ -131,7 +189,7 @@ Build a local test tarball in the plugin repository.
 ```sh
 yarn install --immutable
 yarn checks
-yarn pack -o tradejs-plugin-predictasiax-0.1.0.tgz
+yarn pack -o tradejs-plugin-predictasiax-0.1.1.tgz
 ```
 
 Run from a test Project with local PostgreSQL settings in `.env`. The test
@@ -141,6 +199,6 @@ built Polymarket package to verify both providers together.
 
 ```sh
 export TRADEJS_FRAMEWORK_REPOSITORY_ROOT=/path/to/TradeJS
-export PREDICTASIAX_TARBALL=/path/to/tradejs-plugin-predictasiax-0.1.0.tgz
+export PREDICTASIAX_TARBALL=/path/to/tradejs-plugin-predictasiax-0.1.1.tgz
 node --env-file=.env --test ../tradejs-plugin-predictasiax/test/archive.integration.mjs
 ```
