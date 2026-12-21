@@ -10,7 +10,7 @@ for regional access, attribution and storage before collecting.
 
 ## Install
 
-Use Node.js 24, Yarn 4, PostgreSQL and a TradeJS build with
+Use Node.js 24, Yarn 4, PostgreSQL and TradeJS `3.1.31-beta.358` or later with
 `CollectorIO.supportsPathId`. An older collector cannot substitute the market ID.
 The types dependency alone does not provide this runtime capability.
 

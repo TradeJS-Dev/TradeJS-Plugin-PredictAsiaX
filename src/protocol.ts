@@ -51,14 +51,13 @@ export async function read(
   query: Record<string, string> = {},
   deadlineAt?: number,
 ): Promise<unknown> {
-  if (!('supportsPathId' in io) || io.supportsPathId !== true)
+  if (io.supportsPathId !== true)
     throw Error(
       'This TradeJS build does not support provider path identifiers',
     );
-  const request = { resource, pathId, query, deadlineAt };
   const decoder = new TextDecoder('utf-8', { fatal: true });
   let body = '';
-  for await (const part of io.read(request))
+  for await (const part of io.read({ resource, pathId, query, deadlineAt }))
     body += decoder.decode(part, { stream: true });
   return JSON.parse(body + decoder.decode());
 }

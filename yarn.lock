@@ -407,19 +407,19 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@tradejs/plugin-predictasiax@workspace:."
   dependencies:
-    "@tradejs/types": "npm:^3.1.31-beta.348"
+    "@tradejs/types": "npm:^3.1.31-beta.358"
     prettier: "npm:^3.6.2"
     tsup: "npm:^8.5.1"
     typescript: "npm:^5.9.2"
   peerDependencies:
-    "@tradejs/types": ^3.1.31-beta.348
+    "@tradejs/types": ^3.1.31-beta.358
   languageName: unknown
   linkType: soft
 
-"@tradejs/types@npm:^3.1.31-beta.348":
-  version: 3.1.31-beta.348
-  resolution: "@tradejs/types@npm:3.1.31-beta.348"
-  checksum: 10c0/a1d19f68325d0b1b0ae25f1ecb13949471cec4f466c4d21bb355a5ba7781abbb28b1197e3ce4f720f6c32ccb4196dfb377e3af23ff3b7f1295623f109150efc7
+"@tradejs/types@npm:^3.1.31-beta.358":
+  version: 3.1.31-beta.358
+  resolution: "@tradejs/types@npm:3.1.31-beta.358"
+  checksum: 10c0/152d0778b9b80a5d485b2204358c99f4b27a51045f0fb552df13ee2899a8dd1bb0b48b83934afe41958db78de1297e025e95780c51607bbb0d587e0869302139
   languageName: node
   linkType: hard
 
