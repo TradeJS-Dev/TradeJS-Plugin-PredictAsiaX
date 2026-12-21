@@ -1,7 +1,7 @@
 {
   "name": "@tradejs/plugin-predictasiax",
   "version": "0.1.0",
-  "description": "PredictAsiaX data for TradeJS with an optional, user-confirmed trading widget.",
+  "description": "Read-only PredictAsiaX order books, price history and candles for TradeJS.",
   "type": "module",
   "packageManager": "yarn@4.13.0",
   "engines": {
@@ -41,11 +41,6 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
-    },
-    "./widget": {
-      "types": "./dist/widget.d.ts",
-      "import": "./dist/widget.js",
-      "require": "./dist/widget.cjs"
     }
   },
   "sideEffects": false,

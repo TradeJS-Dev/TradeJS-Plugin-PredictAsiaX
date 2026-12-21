@@ -34,9 +34,6 @@ const common = [
   'closesAt',
   'historical',
 ];
-export function validMarketId(value: unknown): value is string {
-  return typeof value === 'string' && /^[a-zA-Z0-9_-]{2,80}$/.test(value);
-}
 export function parseLink(raw: unknown, extra: readonly string[] = []) {
   const p = object(raw);
   if (Object.keys(p).some((k) => !common.includes(k) && !extra.includes(k)))
@@ -52,7 +49,8 @@ export function parseLink(raw: unknown, extra: readonly string[] = []) {
   if (
     typeof eventId !== 'string' ||
     !/^[a-zA-Z0-9][a-zA-Z0-9.:_-]{0,127}$/.test(eventId) ||
-    !validMarketId(marketId) ||
+    typeof marketId !== 'string' ||
+    !/^[a-zA-Z0-9_-]{2,80}$/.test(marketId) ||
     typeof question !== 'string' ||
     !question.trim() ||
     question.length > 4096 ||
