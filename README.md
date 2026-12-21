@@ -8,20 +8,16 @@ or supplies AI Gate inputs. Credit [PredictAsiaX](https://predictasiax.com/)
 wherever you display its prices. Check the [API terms](https://docs.predictasiax.com/api-terms)
 for regional access, attribution and storage before collecting.
 
-## Install the local preview
+## Install
 
 Use Node.js 24, Yarn 4, PostgreSQL and a TradeJS build with
 `CollectorIO.supportsPathId`. An older collector cannot substitute the market ID.
 The types dependency alone does not provide this runtime capability.
-Run in the package directory:
 
 ```sh
-yarn install --immutable
-yarn checks
-yarn pack -o tradejs-plugin-predictasiax-0.1.0.tgz
+yarn add @tradejs/plugin-predictasiax@0.1.0
 ```
 
-In a test Project, run `yarn add @tradejs/plugin-predictasiax@file:../tradejs-plugin-predictasiax/tradejs-plugin-predictasiax-0.1.0.tgz`.
 Register the package in `tradejs.config.ts`. Choose a stable archive scope
 unique to this Project and license.
 
@@ -121,10 +117,22 @@ the midpoint is 60% and the spread is 2 percentage points.
 Only `diagnostic: true` in the host data run exposes reconstructed samples.
 The delay starts at the price timestamp or bar end. Reconstructed data never
 fills a book gap. Use `data:coverage` without parameters or a request budget
-to check versions and exclusions. Pin the snapshot and inputs for replay.
+to check versions and exclusions. Its `gaps` field excludes reconstructed data.
+On a repeat candle import, a missing bucket replaces the old value with an
+unavailable marker. An entirely empty import fails and leaves the previous
+snapshot intact. Sparse price samples have no fixed schedule, so an absent
+sample does not delete a previously archived price. Pin the snapshot and inputs for replay.
 Stop polling and remove the inputs to disable observation.
 
 ## Verify the archive
+
+Build a local test tarball in the plugin repository.
+
+```sh
+yarn install --immutable
+yarn checks
+yarn pack -o tradejs-plugin-predictasiax-0.1.0.tgz
+```
 
 Run from a test Project with local PostgreSQL settings in `.env`. The test
 installs the tarball offline, uses temporary tables and simulated HTTP,

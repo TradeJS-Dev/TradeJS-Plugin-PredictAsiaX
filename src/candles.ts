@@ -88,6 +88,7 @@ export async function* candles(q: DataRequest, io: CollectorIO) {
       batch.end_ms !== to
     )
       throw Error('Unexpected candle window');
+    const bars = new Map<number, ReturnType<typeof candle>>();
     let previous = from - width;
     for (const item of list(batch.candles)) {
       const x = object(item),
@@ -96,8 +97,13 @@ export async function* candles(q: DataRequest, io: CollectorIO) {
       if (start % width || start <= previous || start < from || end > to)
         throw Error('Misaligned or repeated candle');
       previous = start;
+      bars.set(start, candle({ ...x, volumeUsdt: x.volume_usdt }));
+    }
+    for (let start = from; start < to; start += width) {
+      const end = start + width;
       const availableAt = end + w.delay;
       if (availableAt >= w.cutoff) continue;
+      const bar = bars.get(start);
       const meta = {
         subject: 'global',
         provenance: 'reconstructed',
@@ -113,14 +119,15 @@ export async function* candles(q: DataRequest, io: CollectorIO) {
         value: {
           ...w.value,
           interval: p.interval,
-          ...candle({ ...x, volumeUsdt: x.volume_usdt }),
+          // A later backfill must supersede a missing bar under its original key.
+          ...(bar ?? { missing: true }),
         },
       });
-      result.coverage.push({ ...meta, from: start, to: end });
+      if (bar) result.coverage.push({ ...meta, from: start, to: end });
     }
     // Let the host enforce its byte budget as each page arrives. It seals all
     // pages atomically, including a final empty interval with earlier trades.
-    total += result.rows.length;
+    total += result.coverage.length;
     if (to === last && !total) throw Error('No eligible candles');
     yield {
       ...result,
@@ -138,6 +145,7 @@ export function projectCandles(
   if (
     !row ||
     row.kind !== 'period' ||
+    row.value.missing === true ||
     reader.asOf - row.availableAt >= widths[p.interval]
   )
     return { status: 'unavailable', values: {} };

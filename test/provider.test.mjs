@@ -192,6 +192,30 @@ test('observes only, scopes each input and refuses invalid links and budgets', (
   assert.equal(planCollection({ ...link, closesAt: now }, now, ledger), null);
 });
 
+test('skips historical links when scheduling live quotes and still validates them', () => {
+  const ledger = { remaining: 3, lastSlot: null };
+  const retro = { ...link, historical: true, confirmedAt: link.eventAt + 1 };
+  assert.equal(planCollection(retro, now, ledger), null);
+  assert.equal(planCollection(retro, retro.confirmedAt, ledger), null);
+  assert.throws(() => planCollection({ ...retro, marketId: '' }, now, ledger));
+});
+
+test('keeps the v1 archive key stable across property orders and default flags', async (t) => {
+  t.mock.method(Date, 'now', () => now);
+  const expected =
+    '8b091d43deb7b0b984828d382b62c1e02fd9d8784b84655b0e016bbce8ab5e3d:' + now;
+  for (const params of [
+    link,
+    {
+      historical: false,
+      ...Object.fromEntries(Object.entries(link).reverse()),
+    },
+  ]) {
+    const [row] = await collect(quote, {}, { params });
+    assert.equal(row.key, expected);
+  }
+});
+
 test('combines both sides, sums equal prices and never uses a late hour anchor', async (t) => {
   let at = now - hour;
   t.mock.method(Date, 'now', () => at);
@@ -384,7 +408,10 @@ test('uses UTC buckets, excludes open candles and leaves gaps uncovered', async 
     },
     args,
   );
-  assert.equal(rows.length, 2);
+  assert.deepEqual(
+    rows.map((row) => !!row.value.missing),
+    [false, true, true, false],
+  );
   assert.equal(
     project(candles, rows, end - 2 * minute - 1).status,
     'unavailable',
@@ -438,7 +465,12 @@ test('splits candle windows at 1000 buckets and checks budget and returned side'
     calls.slice(1).map((c) => c.query.limit),
     ['1000', '1'],
   );
-  assert.equal(rows.length, 2);
+  assert.equal(rows.length, 1001);
+  assert.equal(rows.filter((row) => !row.value.missing).length, 2);
+  await assert.rejects(
+    collect(candles, { candles: ({ query }) => batch(query, []) }, args),
+    /No eligible candles/,
+  );
   await assert.rejects(
     collect(candles, responses, { ...args, maxRequests: 2 }),
     /budget/,

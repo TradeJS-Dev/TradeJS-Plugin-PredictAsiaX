@@ -183,6 +183,10 @@ export function planCollection(
   ledger: { remaining: number; lastSlot: number | null },
   options: QuoteOptions = {},
 ) {
+  if (link.historical) {
+    parseLink(link);
+    return null;
+  }
   const params = quoteParams({ ...link, ...options });
   const w = windowOf(params),
     slot = Math.floor(timestamp(now) / minute);

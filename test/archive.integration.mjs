@@ -167,7 +167,8 @@ test('collects PredictAsiaX in PostgreSQL and replays a pinned decision offline'
         }),
         /only supports observe/,
       );
-  let closed = false;
+  let closed = false,
+    missingFirst = false;
   const http = t.mock.method(globalThis, 'fetch', async (url) => {
     assert.equal(url.origin, 'https://api.predictasiax.com');
     const path = '/v1/markets/' + link.marketId;
@@ -204,7 +205,7 @@ test('collects PredictAsiaX in PostgreSQL and replays a pinned decision offline'
             end_ms: start + 4 * minute,
             candles: [
               {
-                start_ms: start,
+                start_ms: missingFirst ? start + minute : start,
                 open: '0.5',
                 low: '0.45',
                 high: '0.51',
@@ -229,6 +230,34 @@ test('collects PredictAsiaX in PostgreSQL and replays a pinned decision offline'
   const [row] = (await archive(q, a.snapshot)).rows;
   const decision = await read(quote, a.snapshot, row.availableAt);
   assert.equal(decision.inputs[quote.dataset].values.outcomeMidPct, 60);
+  if (polymarket) {
+    const other = createRequire(join(root, 'package.json'))(
+      '@tradejs/plugin-polymarket',
+    );
+    const [noBook] = other.createObserveInputs({
+      eventId: 'us.fomc.decision:test',
+      marketId: '123',
+      conditionId: '0x' + '1'.repeat(64),
+      tokenId: '456',
+      side: 'Yes',
+      rulesHash: link.rulesHash,
+      version: 1,
+      validFrom: start,
+      validTo: link.eventAt,
+      confirmedAt: start,
+      observeUntil: link.eventAt,
+    });
+    const before = http.mock.callCount();
+    const combined = await read(quote, a.snapshot, row.availableAt, {
+      inputs: [noBook, quote],
+    });
+    assert.equal(combined.inputs[noBook.dataset].status, 'unavailable');
+    assert.deepEqual(
+      combined.inputs[quote.dataset],
+      decision.inputs[quote.dataset],
+    );
+    assert.equal(http.mock.callCount(), before);
+  }
   assert.equal(
     (await read(quote, a.snapshot, row.availableAt - 1)).inputs[quote.dataset]
       .status,
@@ -253,6 +282,20 @@ test('collects PredictAsiaX in PostgreSQL and replays a pinned decision offline'
     );
     const diagnostic = await read(input, snapshot, time, { diagnostic: true });
     assert.equal(diagnostic.inputs[input.dataset].values[field], value);
+    if (input === candles) {
+      missingFirst = true;
+      const changed = await collectProvider(req);
+      assert.equal(changed.updates, 2);
+      const after = await read(input, changed.snapshot, time, {
+        diagnostic: true,
+      });
+      assert.equal(after.inputs[input.dataset].status, 'unavailable');
+      const next = await read(input, changed.snapshot, time + minute, {
+        diagnostic: true,
+      });
+      assert.equal(next.inputs[input.dataset].values[field], value);
+      assert.equal((await collectProvider(req)).updates, 0);
+    }
     await replay(input, diagnostic, true);
   }
   closed = true;
