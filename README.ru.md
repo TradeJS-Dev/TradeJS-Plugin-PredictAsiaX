@@ -10,14 +10,14 @@
 
 ## Установка
 
-Нужны Node.js 24, Yarn 4 и PostgreSQL. Опубликованная версия `0.1.0`
-поддерживает только наблюдение в режиме `observe`. Для индикатора
-[соберите пакет из исходников](#проверка-архива) и используйте сборку TradeJS
-с поддержкой `indicatorInputs`, загрузки ряда для графика и
-`CollectorIO.supportsPathId`. Установите архив в каталоге проекта.
+Нужны Node.js 24, Yarn 4 и PostgreSQL. Установите плагин в каталоге проекта.
+Для индикатора используйте пакеты TradeJS из одной сборки на основе
+[коммита fddfaf95](https://github.com/TradeJS-Dev/TradeJS/commit/fddfaf95cd0d3603e385b765ffc0c3d2dff0060b)
+или более поздней совместимой версии с поддержкой `indicatorInputs`,
+загрузки ряда для графика и `CollectorIO.supportsPathId`.
 
 ```sh
-yarn add @tradejs/plugin-predictasiax@file:/path/to/predictasiax.tgz
+yarn add --exact @tradejs/plugin-predictasiax@0.1.2
 ```
 
 Зарегистрируйте пакет в `tradejs.config.ts`. Выберите постоянное имя архива,

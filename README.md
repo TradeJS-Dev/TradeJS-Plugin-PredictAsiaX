@@ -11,13 +11,14 @@ for regional access, attribution and storage before collecting.
 
 ## Install
 
-Use Node.js 24, Yarn 4 and PostgreSQL. The published `0.1.0` supports only
-`observe`. For the indicator, [build the local package](#verify-the-archive)
-and use matching TradeJS packages with `indicatorInputs`, the indicator series
-route and `CollectorIO.supportsPathId`. Install the tarball in the Project.
+Use Node.js 24, Yarn 4 and PostgreSQL. Install the plugin in your Project.
+For the indicator, use matching TradeJS packages built from
+[fddfaf95](https://github.com/TradeJS-Dev/TradeJS/commit/fddfaf95cd0d3603e385b765ffc0c3d2dff0060b)
+or a later compatible release with `indicatorInputs`, the indicator series
+route and `CollectorIO.supportsPathId`.
 
 ```sh
-yarn add @tradejs/plugin-predictasiax@file:/path/to/predictasiax.tgz
+yarn add --exact @tradejs/plugin-predictasiax@0.1.2
 ```
 
 Register the package in `tradejs.config.ts`. Choose a stable archive scope
