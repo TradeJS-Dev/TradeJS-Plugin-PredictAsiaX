@@ -9,6 +9,7 @@ import {
 } from './link';
 import {
   data,
+  day,
   decimal,
   hour,
   list,
@@ -25,6 +26,8 @@ import {
 } from './protocol';
 
 type Level = { price: number; size: number };
+// A venue clock can lead the collector slightly. Neither clock may lead a decision.
+const maxClockLeadMs = 1000;
 function best(direct: unknown, opposite: unknown, bid: boolean) {
   let level: Level | undefined;
   for (const [orders, invert] of [
@@ -115,7 +118,15 @@ export function projectBook(
   params: DataParams,
 ): DataProjection {
   const p = quoteParams(params);
-  const rows = matching(reader, p)
+  const unavailable = (reason: string): DataProjection => ({
+    status: 'unavailable',
+    values: {},
+    missing: { outcomeMidPct: reason },
+  });
+  const window = windowOf(p);
+  if (reader.asOf < window.from) return unavailable('not_confirmed');
+  if (reader.asOf >= window.to) return unavailable('event_ended');
+  const rows = matching(reader, p, 'book')
     .filter(
       (row) =>
         row.kind === 'tick' &&
@@ -125,22 +136,26 @@ export function projectBook(
     .sort(
       (a, b) => b.availableAt - a.availableAt || b.observedAt - a.observedAt,
     );
-  if (rows.some((row) => row.value.state !== 'active'))
-    return { status: 'unavailable', values: {} };
+  const stopped = rows.find((row) => row.value.state !== 'active');
+  if (stopped)
+    return unavailable(
+      stopped.value.state === 'closed' ? 'market_closed' : 'market_changed',
+    );
   function sample(t: number) {
     const row = rows.find((x) => x.availableAt <= t);
-    if (!row || row.kind !== 'tick') return null;
+    if (!row || row.kind !== 'tick') return 'no_observation';
     const { bid, ask, bidSize, askSize, sourceAt, receivedAt } = row.value;
     if (
       typeof sourceAt !== 'number' ||
       typeof receivedAt !== 'number' ||
       row.eventAt !== receivedAt ||
-      sourceAt > receivedAt ||
+      sourceAt - receivedAt > maxClockLeadMs ||
+      sourceAt > t ||
       receivedAt > t ||
-      sourceAt < windowOf(p).from
+      sourceAt < window.from
     )
-      return null;
-    if (t - sourceAt > p.maxAgeMs) return 'stale';
+      return 'invalid_timestamp';
+    if (t - Math.min(sourceAt, receivedAt) > p.maxAgeMs) return 'stale';
     if (
       typeof bid !== 'number' ||
       typeof ask !== 'number' ||
@@ -149,12 +164,12 @@ export function projectBook(
       bidSize <= 0 ||
       askSize <= 0 ||
       bid < 0 ||
-      ask > 1 ||
-      bid > ask
+      ask > 1
     )
-      return null;
+      return 'incomplete_book';
+    if (bid > ask) return 'crossed_book';
     const spread = round(100 * (ask - bid));
-    if (spread > p.maxSpreadPp) return null;
+    if (spread > p.maxSpreadPp) return 'wide_spread';
     return {
       mid: round(50 * (bid + ask)),
       spread,
@@ -165,22 +180,27 @@ export function projectBook(
     };
   }
   const current = sample(reader.asOf);
-  if (!current || current === 'stale')
-    return { status: current ?? 'unavailable', values: {} };
-  const prior = sample(reader.asOf - hour);
-  const change =
-    prior && prior !== 'stale' ? round(current.mid - prior.mid) : null;
+  if (current === 'stale') return { status: 'stale', values: {} };
+  if (typeof current === 'string') return unavailable(current);
+  const change = (offset: number) => {
+    const prior = sample(reader.asOf - offset);
+    return typeof prior === 'string' ? null : round(current.mid - prior.mid);
+  };
+  const hourly = change(hour);
+  const daily = change(day);
   return {
     values: {
       outcomeMidPct: current.mid,
       outcomeSpreadPp: current.spread,
-      outcomeMidChange1hPp: change,
+      outcomeMidChange1hPp: hourly,
+      outcomeMidChange24hPp: daily,
       bestBidSize: current.bidSize,
       bestAskSize: current.askSize,
     },
     diagnostics: { sourceAt: current.sourceAt, receivedAt: current.receivedAt },
-    ...(change === null
-      ? { missing: { outcomeMidChange1hPp: 'no_hour_anchor' } }
-      : {}),
+    missing: {
+      ...(hourly === null ? { outcomeMidChange1hPp: 'no_hour_anchor' } : {}),
+      ...(daily === null ? { outcomeMidChange24hPp: 'no_day_anchor' } : {}),
+    },
   };
 }

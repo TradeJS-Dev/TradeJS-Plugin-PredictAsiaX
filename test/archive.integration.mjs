@@ -32,6 +32,8 @@ test('collects PredictAsiaX in PostgreSQL and replays a pinned decision offline'
     createDataPlan,
     resolveDataFrame,
     loadDataProviders,
+    readIndicatorSeries,
+    getProviderPackages,
     providerCoverage,
   } = host('@tradejs/node/dataProviders');
   const { readProviderArchive } = host('@tradejs/infra/dataProviders');
@@ -84,13 +86,6 @@ test('collects PredictAsiaX in PostgreSQL and replays a pinned decision offline'
     ],
     { cwd: root, stdio: 'inherit' },
   );
-  writeFileSync(
-    join(root, 'tradejs.config.cjs'),
-    'module.exports=' + JSON.stringify({ dataProviders: packages }),
-  );
-  const catalog = await loadDataProviders(root);
-  assert.equal(catalog.size, polymarket ? 5 : 3);
-  if (polymarket) assert.ok(catalog.has('polymarket.outcomeQuotes'));
 
   const pkg = createRequire(join(root, 'package.json'))(
     '@tradejs/plugin-predictasiax',
@@ -159,7 +154,30 @@ test('collects PredictAsiaX in PostgreSQL and replays a pinned decision offline'
     candleInterval: '1m',
   });
   const [quote, history, candles] = inputs;
-  for (const input of inputs)
+  const probe = join(root, 'quote-probe.cjs');
+  copyFileSync(join(import.meta.dirname, 'quote-probe.cjs'), probe);
+  writeFileSync(
+    join(root, 'tradejs.config.cjs'),
+    'module.exports=' +
+      JSON.stringify({
+        dataProviders: packages,
+        indicators: [packages[0]],
+        strategies: [probe],
+        connectors: [probe],
+        indicatorInputs: [quote],
+      }),
+  );
+  const catalog = await loadDataProviders(root);
+  assert.equal(catalog.size, polymarket ? 5 : 3);
+  if (polymarket) assert.ok(catalog.has('polymarket.outcomeQuotes'));
+  const { ensureIndicatorPluginsLoaded } = host('@tradejs/node/registry');
+  const { getPluginIndicatorRenderers } = host('@tradejs/core/indicators');
+  await ensureIndicatorPluginsLoaded(root);
+  const chartEntry = getPluginIndicatorRenderers(root).find(
+    (x) => x.indicatorId === 'predictasiax',
+  );
+  assert.equal(chartEntry.renderer.provider.dataset, quote.dataset);
+  for (const input of [history, candles])
     for (const mode of ['optional', 'required'])
       await assert.rejects(
         createDataPlan(root, 'BTCUSDT', undefined, {
@@ -230,6 +248,189 @@ test('collects PredictAsiaX in PostgreSQL and replays a pinned decision offline'
   const [row] = (await archive(q, a.snapshot)).rows;
   const decision = await read(quote, a.snapshot, row.availableAt);
   assert.equal(decision.inputs[quote.dataset].values.outcomeMidPct, 60);
+  const strategyPlan = (
+    mode,
+    fields,
+    projectionVersion = quote.projectionVersion,
+  ) =>
+    createDataPlan(
+      root,
+      'BTCUSDT',
+      {
+        contextRequirements: {
+          dataProviders: [pkg.quoteRequirement(...fields)],
+        },
+      },
+      {
+        inputs: [{ ...pkg.createQuoteInput(link, mode), projectionVersion }],
+        snapshot: a.snapshot,
+      },
+    );
+  const beforeStrategy = http.mock.callCount();
+  const open = row.availableAt - minute;
+  const chart = (saved) =>
+    readIndicatorSeries({
+      root,
+      source: chartEntry.renderer.provider,
+      symbol: 'BTCUSDT',
+      interval: '1',
+      timestamps: [open - minute, open, open + minute],
+      saved,
+    });
+  const visible = await chart();
+  assert.match(visible.title, /No rate change\?.*Yes/);
+  assert.equal(visible.points[open - minute].values.outcomeMidPct, null);
+  assert.equal(visible.points[open].values.outcomeMidPct, 60);
+  assert.equal(visible.points[open].sourceAt, at);
+  assert.equal(visible.points[open + minute], undefined);
+  assert.equal(await chart(null), null);
+  assert.equal(await chart({ inputs: [quote] }), null);
+  const savedRun = {
+    inputs: [pkg.createQuoteInput(link, 'required')],
+    snapshot: a.snapshot,
+    packages: await getProviderPackages(root, [quote]),
+  };
+  assert.equal(
+    savedRun.packages[quote.dataset].name,
+    '@tradejs/plugin-predictasiax',
+  );
+  assert.deepEqual(await chart(savedRun), visible);
+  // Exercise an actual candle strategy, including its decision-time context.
+  // The fixture only records observations. It has no order transport.
+  const { testing } = host('@tradejs/node/backtest');
+  const { outcomes } = createRequire(join(root, 'package.json'))(probe);
+  const firstClose = Math.ceil(row.availableAt / minute) * minute;
+  const bars = Array.from({ length: 5 }, (_, i) => {
+    const timestamp = firstClose + (i - 2) * minute;
+    return {
+      timestamp,
+      dt: new Date(timestamp).toISOString(),
+      open: 100,
+      close: 101,
+      high: 102,
+      low: 99,
+      volume: 2,
+      turnover: 202,
+    };
+  });
+  const end = bars.at(-1).timestamp + minute;
+  const pilot = async (mode, expected) => {
+    const records = [];
+    outcomes.length = 0;
+    const clock = t.mock.method(Date, 'now', () => end + minute);
+    try {
+      const result = await testing(
+        {
+          name: 'quote-probe',
+          testId: 'probe',
+          testSuiteId: 'probe',
+          strategyName: 'QuoteProbe',
+          userName: 'test',
+          symbol: 'BTCUSDT',
+          connectorName: 'Offline',
+          interval: '1',
+          strategyConfig: {
+            ENV: 'BACKTEST',
+            INTERVAL: '1',
+            MAX_LOSS_VALUE: 10,
+            MAKE_ORDERS: false,
+          },
+          options: { start: bars[0].timestamp, end },
+          fast: true,
+          executionCostsCacheOnly: true,
+          dataRun: {
+            ...savedRun,
+            inputs: [pkg.createQuoteInput(link, mode)],
+            expected,
+            onDecision: (d) => records.push(d),
+          },
+        },
+        {
+          frozenMarket: {
+            symbol: 'BTCUSDT',
+            interval: '1',
+            data: bars,
+            btcData: bars,
+          },
+        },
+      );
+      const timestamps = bars.map((b) => b.timestamp);
+      const series = await readIndicatorSeries({
+        root,
+        source: chartEntry.renderer.provider,
+        symbol: 'BTCUSDT',
+        interval: '1',
+        timestamps,
+        saved: savedRun,
+      });
+      const plotted = timestamps.map(
+        (t) => series.points[t].values.outcomeMidPct,
+      );
+      assert.equal(plotted[0], null);
+      assert.equal(plotted[1], 60);
+      assert.equal(plotted.at(-1), null);
+      assert.deepEqual(
+        outcomes,
+        mode === 'observe' ? timestamps.map(() => null) : plotted,
+      );
+      assert.deepEqual(
+        records.map((d) => d.asOf),
+        timestamps.map((t) => t + minute),
+      );
+      const summary = result.dataSummary;
+      assert.equal(summary.decisions, bars.length);
+      assert.equal(
+        summary.coverage[quote.dataset].outcomeMidPct.available,
+        plotted.filter((n) => n !== null).length,
+      );
+      return { outcomes: [...outcomes], records, summary };
+    } finally {
+      clock.mock.restore();
+    }
+  };
+  const optional = await pilot('optional');
+  await pilot('observe');
+  assert.deepEqual((await pilot('required')).outcomes, optional.outcomes);
+  for (const version of [1, 2])
+    await assert.rejects(
+      strategyPlan('optional', ['outcomeMidPct'], version),
+      /Incompatible/,
+    );
+  await assert.rejects(
+    createDataPlan(root, 'BTCUSDT', undefined, {
+      inputs: [pkg.createQuoteInput(link, 'required')],
+      snapshot: a.snapshot,
+    }),
+    /Undeclared/,
+  );
+  for (const mode of ['optional', 'required']) {
+    const active = await strategyPlan(mode, ['outcomeMidPct']);
+    const frame = await resolveDataFrame(active, row.availableAt);
+    assert.equal(frame.blocked, undefined);
+    assert.equal(pkg.quoteValue(frame.providers, 'outcomeMidPct'), 60);
+    assert.deepEqual(frame.features, []);
+    assert.deepEqual(Object.keys(frame.providers[quote.dataset].values), [
+      'outcomeMidPct',
+    ]);
+    const gap = await resolveDataFrame(active, row.availableAt - 1);
+    const warmup = await resolveDataFrame(
+      await strategyPlan(mode, ['outcomeMidChange24hPp']),
+      row.availableAt,
+    );
+    for (const missing of [gap, warmup]) {
+      assert.equal(
+        missing.blocked,
+        mode === 'required'
+          ? 'DATA_PROVIDER_UNAVAILABLE:' + quote.dataset
+          : undefined,
+      );
+      assert.equal(
+        pkg.quoteValue(missing.providers, 'outcomeMidChange24hPp'),
+        null,
+      );
+    }
+  }
+  assert.equal(http.mock.callCount(), beforeStrategy);
   if (polymarket) {
     const other = createRequire(join(root, 'package.json'))(
       '@tradejs/plugin-polymarket',
@@ -307,5 +508,10 @@ test('collects PredictAsiaX in PostgreSQL and replays a pinned decision offline'
     'unavailable',
   );
   assert.deepEqual(await read(quote, a.snapshot, row.availableAt), decision);
+  assert.deepEqual(
+    await pilot('optional', new Map(optional.records.map((d) => [d.asOf, d]))),
+    optional,
+  );
+  assert.deepEqual(await chart(savedRun), visible);
   await replay(quote, decision);
 });

@@ -143,11 +143,18 @@ export function identity(link: Link) {
 }
 export const binding = (link: Link) =>
   hashRules('predictasiax-v1', JSON.stringify(identity(link)));
-export function matching(reader: DataReader, link: Link) {
+export function matching(
+  reader: DataReader,
+  link: Link,
+  source: 'book' | 'history' = 'history',
+) {
   const { from, to } = windowOf(link);
+  const canDecide =
+    source === 'book' &&
+    !link.historical &&
+    (reader.mode === 'optional' || reader.mode === 'required');
   if (
-    !('mode' in reader) ||
-    reader.mode !== 'observe' ||
+    (reader.mode !== 'observe' && !canDecide) ||
     reader.subject !== 'global' ||
     reader.asOf < from ||
     reader.asOf >= to

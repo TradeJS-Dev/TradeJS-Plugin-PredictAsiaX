@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   createObserveInputs,
+  createQuoteInput,
+  quoteRequirement,
+  quoteValue,
+  indicatorEntries,
   dataProviderEntries,
   hashRules,
   planCollection,
@@ -136,7 +140,7 @@ test('refuses old transports before a request and stops on malformed metadata', 
   );
 });
 
-test('observes only, scopes each input and refuses invalid links and budgets', () => {
+test('observes by default, scopes each input and refuses invalid links and budgets', () => {
   assert.deepEqual(
     plugin.datasets.map((d) => d.id),
     [
@@ -147,7 +151,8 @@ test('observes only, scopes each input and refuses invalid links and budgets', (
   );
   for (const input of [quote, history, candles]) {
     const ds = source(input);
-    assert.equal(ds.observeOnly, true);
+    assert.equal(ds.observeOnly, input !== quote);
+    assert.equal(input.projectionVersion, input === quote ? 3 : 1);
     assert.equal(input.mode, 'observe');
     assert.deepEqual(ds.parseParams(input.params), input.params);
     assert.ok(Object.values(ds.fields).every((f) => !f.ai));
@@ -216,6 +221,77 @@ test('keeps the v1 archive key stable across property orders and default flags',
   }
 });
 
+test('exposes an opt-in chart and typed strategy fields without activating history', () => {
+  const [entry] = indicatorEntries;
+  assert.equal(entry.indicator.enabled, false);
+  assert.equal(entry.renderer.provider.dataset, quote.dataset);
+  for (const field of [
+    ...entry.renderer.figures,
+    ...entry.renderer.provider.metrics,
+  ])
+    assert.ok(source(quote).fields[field.key]);
+  assert.deepEqual(createQuoteInput(link), quote);
+  assert.deepEqual(createQuoteInput(link, 'required'), {
+    ...quote,
+    mode: 'required',
+  });
+  assert.throws(() =>
+    createQuoteInput({ ...link, historical: true }, 'optional'),
+  );
+  assert.throws(() => createQuoteInput(link, 'live'));
+  assert.throws(() => quoteRequirement());
+  assert.throws(() => quoteRequirement('price'));
+  assert.throws(() => quoteRequirement('bestBidSize', 'bestBidSize'));
+  assert.deepEqual(quoteRequirement('outcomeMidPct'), {
+    dataset: quote.dataset,
+    projectionVersion: 3,
+    schemaVersion: 1,
+    fields: ['outcomeMidPct'],
+  });
+  const read = (status, value) =>
+    quoteValue(
+      { [quote.dataset]: { status, values: { outcomeMidPct: value } } },
+      'outcomeMidPct',
+    );
+  assert.equal(read('available', 0), 0);
+  assert.equal(read('partial', 47), 47);
+  assert.equal(read('unavailable', 47), null);
+  assert.equal(read('stale', 47), null);
+  assert.equal(read('available', null), null);
+  assert.equal(quoteValue(undefined, 'outcomeMidPct'), null);
+});
+
+test('uses only timely observed daily anchors from the same event', async (t) => {
+  const anchor = now - 24 * hour;
+  let at = anchor - 2 * minute;
+  t.mock.method(Date, 'now', () => at);
+  const raw = book(at);
+  raw.data.yes = { bids: [level(0.54)], asks: [level(0.56)] };
+  raw.data.no = empty();
+  const [old] = await collect(quote, { book: raw }, { from: at });
+  at = now;
+  const [current] = await collect(quote);
+  const delta = (row) =>
+    project(quote, [row, current], now, 'required').values
+      .outcomeMidChange24hPp;
+  assert.ok(source(quote).lookbackMs >= 24 * hour + 2 * minute);
+  assert.equal(delta(old), 5);
+  assert.equal(delta({ ...old, availableAt: anchor + 1 }), null);
+  assert.equal(delta({ ...old, provenance: 'reconstructed' }), null);
+  assert.equal(
+    delta({
+      ...old,
+      value: { ...old.value, sourceAt: old.value.sourceAt - 1 },
+    }),
+    null,
+  );
+  assert.equal(delta({ ...old, value: { ...old.value, version: 2 } }), null);
+  assert.equal(
+    project(quote, [current]).missing.outcomeMidChange24hPp,
+    'no_day_anchor',
+  );
+});
+
 test('combines both sides, sums equal prices and never uses a late hour anchor', async (t) => {
   let at = now - hour;
   t.mock.method(Date, 'now', () => at);
@@ -235,6 +311,7 @@ test('combines both sides, sums equal prices and never uses a late hour anchor',
     outcomeMidPct: 60,
     outcomeSpreadPp: 2,
     outcomeMidChange1hPp: 6,
+    outcomeMidChange24hPp: null,
     bestBidSize: 3,
     bestAskSize: 4,
   });
@@ -246,7 +323,8 @@ test('combines both sides, sums equal prices and never uses a late hour anchor',
   assert.equal(project(quote, rows, now - 1).status, 'unavailable');
   assert.equal(project(quote, rows, now + 120001).status, 'stale');
   assert.equal(project(quote, rows, link.eventAt).status, 'unavailable');
-  assert.equal(project(quote, rows, now, 'optional').status, 'unavailable');
+  for (const mode of ['optional', 'required'])
+    assert.deepEqual(project(quote, rows, now, mode), project(quote, rows));
   assert.equal(
     project(quote, [{ ...rows[0], provenance: 'reconstructed' }]).status,
     'unavailable',
@@ -257,6 +335,7 @@ test('combines both sides, sums equal prices and never uses a late hour anchor',
     outcomeMidPct: 40,
     outcomeSpreadPp: 2,
     outcomeMidChange1hPp: null,
+    outcomeMidChange24hPp: null,
     bestBidSize: 4,
     bestAskSize: 3,
   });
@@ -270,22 +349,65 @@ test('combines both sides, sums equal prices and never uses a late hour anchor',
   }
 });
 
+test('allows bounded source clock skew only after both timestamps and archive availability', async (t) => {
+  t.mock.method(Date, 'now', () => now);
+  const [row] = await collect(quote, { book: book(now + 24) });
+  const readAt = (r, time) =>
+    project(quote, [r], time, 'required').values.outcomeMidPct;
+  assert.equal(readAt(row, now + 23), undefined);
+  assert.equal(readAt(row, now + 24), 60);
+  assert.equal(readAt({ ...row, availableAt: now + 50 }, now + 49), undefined);
+  assert.equal(readAt({ ...row, availableAt: now + 50 }, now + 50), 60);
+  assert.equal(readAt(row, now + 120001), undefined);
+  assert.equal(
+    readAt(
+      { ...row, value: { ...row.value, sourceAt: now + 1001 } },
+      now + 2000,
+    ),
+    undefined,
+  );
+  const [current] = await collect(quote);
+  const prior = {
+    ...row,
+    eventAt: now - hour,
+    observedAt: now - hour,
+    availableAt: now - hour,
+    value: { ...row.value, receivedAt: now - hour, sourceAt: now - hour + 24 },
+  };
+  assert.equal(
+    project(quote, [prior, current], now).values.outcomeMidChange1hPp,
+    null,
+  );
+  assert.equal(
+    project(quote, [prior, current], now + 24).values.outcomeMidChange1hPp,
+    0,
+  );
+});
+
 test('rejects invalid snapshots, expired windows and unrelated markets without reviving an old quote', async (t) => {
   let at = now;
   t.mock.method(Date, 'now', () => at);
   const rows = await collect(quote);
   at++;
-  for (const patch of [
-    { no: empty(), yes: empty() },
-    { yes: { bids: [level(0.6)], asks: [] }, no: empty() },
-    { yes: { bids: [level(0.3)], asks: [level(0.6)] }, no: empty() },
-    { yes: { bids: [level(0.7)], asks: [level(0.6)] }, no: empty() },
-    { as_of_ms: at + 1 },
+  for (const [reason, patch] of [
+    ['incomplete_book', { no: empty(), yes: empty() }],
+    ['incomplete_book', { yes: { bids: [level(0.6)], asks: [] }, no: empty() }],
+    [
+      'wide_spread',
+      { yes: { bids: [level(0.3)], asks: [level(0.6)] }, no: empty() },
+    ],
+    [
+      'crossed_book',
+      { yes: { bids: [level(0.7)], asks: [level(0.6)] }, no: empty() },
+    ],
+    ['invalid_timestamp', { as_of_ms: at + 1 }],
   ]) {
     const next = await collect(quote, {
       book: { data: { ...book(at).data, ...patch } },
     });
-    assert.equal(project(quote, [...rows, ...next], at).status, 'unavailable');
+    const gap = project(quote, [...rows, ...next], at);
+    assert.equal(gap.status, 'unavailable');
+    assert.equal(gap.missing.outcomeMidPct, reason);
   }
   for (const patch of [
     { status: 'settled' },
