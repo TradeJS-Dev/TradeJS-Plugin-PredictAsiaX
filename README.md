@@ -9,6 +9,10 @@ Credit [PredictAsiaX](https://predictasiax.com/)
 wherever you display its prices. Check the [API terms](https://docs.predictasiax.com/api-terms)
 for regional access, attribution and storage before collecting.
 
+> **[Trading risks](https://docs.tradejs.dev/introduction/trading-risks)**
+>
+> Data can be delayed or incomplete. The data and examples do not constitute investment advice. Trading can result in losses.
+
 ## Install
 
 Use Node.js 24, Yarn 4 and PostgreSQL. Install the plugin in your Project.
